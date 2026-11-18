@@ -5,10 +5,9 @@ import io
 import zipfile
 from pathlib import Path
 
+from app import KIT_NAME, KIT_VERSION, app
 from fastapi import HTTPException
 from fastapi.responses import HTMLResponse, Response
-
-from app import KIT_NAME, KIT_VERSION, app
 
 APP_ROOT = Path(__file__).resolve().parent
 KIT_DIR = APP_ROOT / "kit"
@@ -33,7 +32,9 @@ def kit_page() -> str:
 def download_latest_kit() -> Response:
     files = sorted(path for path in KIT_DIR.rglob("*") if path.is_file())
     if not files:
-        raise HTTPException(status_code=503, detail="配布キットがまだ準備されていません。")
+        raise HTTPException(
+            status_code=503, detail="配布キットがまだ準備されていません。"
+        )
 
     root_name = f"limit-development-starter-kit-{KIT_VERSION.lstrip('v')}"
     buffer = io.BytesIO()

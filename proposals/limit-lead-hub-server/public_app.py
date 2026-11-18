@@ -3,9 +3,6 @@ from __future__ import annotations
 import html
 import json
 
-from fastapi import HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
-
 from app import (
     KIT_NAME,
     KIT_URL,
@@ -13,10 +10,13 @@ from app import (
     PRIVACY_POLICY_URL,
     X_PROFILE_URL,
     LeadInput,
+)
+from app import (
     create_lead as create_lead_base,
 )
+from fastapi import HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse
 from kit_app import app
-
 
 # Replace the prototype intake routes while retaining the ledger, admin,
 # unsubscribe, kit, privacy, and health routes from app.py / kit_app.py.
@@ -61,9 +61,9 @@ button{{margin-top:18px;padding:13px 18px;border:0;border-radius:10px;background
 <h1>AI開発・再開キット</h1>
 <p>メールアドレスを登録すると、この画面からスターターキットをすぐ受け取れます。</p>
 <section class="card"><form id="form">
-<label>呼び名（任意）</label><input name="display_name" type="text">
+<label>呼び名 (任意)</label><input name="display_name" type="text">
 <label>メールアドレス</label><input name="email" type="email" required autocomplete="email">
-<div class="choice"><input name="consent_delivery" type="checkbox" required><div><b>今回のキット受取と、そのための連絡先登録に同意します（必須）</b></div></div>
+<div class="choice"><input name="consent_delivery" type="checkbox" required><div><b>今回のキット受取と、そのための連絡先登録に同意します (必須)</b></div></div>
 <div class="choice"><input name="consent_updates" type="checkbox"><div>キット更新・互換性・差し替え情報を受け取る</div></div>
 <div class="choice"><input name="consent_offers" type="checkbox"><div>新しい無料配布物やサービス案内を受け取る</div></div>
 <input class="hp" name="website" type="text" tabindex="-1" autocomplete="off">
@@ -102,12 +102,13 @@ def public_create_lead(data: LeadInput) -> JSONResponse:
         raise HTTPException(status_code=400, detail="X受取は現在準備中です。")
 
     response = create_lead_base(data)
-    payload = json.loads(response.body.decode("utf-8"))
+    payload = json.loads(bytes(response.body))
     payload["kit_url"] = KIT_URL
     payload["instructions"] = [
         "受付が完了しました。キットはこの画面からすぐ受け取れます。"
     ] + [
-        item for item in payload.get("instructions", [])
+        item
+        for item in payload.get("instructions", [])
         if not item.startswith("メール送信キュー")
     ]
     return JSONResponse(payload, status_code=response.status_code)

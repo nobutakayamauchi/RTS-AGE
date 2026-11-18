@@ -9,10 +9,11 @@ import os
 import re
 import secrets
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -123,7 +124,7 @@ class UnsubscribeInput(BaseModel):
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def make_id(prefix: str) -> str:
@@ -263,15 +264,15 @@ button{{margin-top:18px;padding:13px 18px;border:0;border-radius:10px;background
 <h1>AI開発・再開キット</h1>
 <p>メール・LINE・Xから、受取窓口を最低一つ選んでください。複数選択できます。</p>
 <section class="card"><form id="form">
-<label>呼び名（任意）</label><input name="display_name" type="text">
+<label>呼び名 (任意)</label><input name="display_name" type="text">
 <div class="choice"><input name="channel_email" type="checkbox"><div><b>メール</b><div class="small">更新版も確実に受け取りたい方向け</div></div></div>
 <label>メールアドレス</label><input name="email" type="email">
 <div class="choice"><input name="channel_line" type="checkbox"><div><b>LINE</b><div class="small">今回のキットを手軽に受け取りたい方向け</div></div></div>
-<label>LINE表示名（任意）</label><input name="line_name" type="text">
+<label>LINE表示名 (任意)</label><input name="line_name" type="text">
 <div class="choice"><input name="channel_x" type="checkbox"><div><b>X</b><div class="small">開発状況をライトに追いたい方向け</div></div></div>
 <label>Xアカウント名</label><input name="x_handle" type="text" placeholder="@example">
 <label>優先する受取方法</label><select name="preferred_channel"><option value="email">メール</option><option value="line">LINE</option><option value="x">X</option></select>
-<div class="choice"><input name="consent_delivery" type="checkbox"><div><b>今回のキット送付に同意します（必須）</b></div></div>
+<div class="choice"><input name="consent_delivery" type="checkbox"><div><b>今回のキット送付に同意します (必須)</b></div></div>
 <div class="choice"><input name="consent_updates" type="checkbox"><div>キット更新・互換性・差し替え情報を受け取る</div></div>
 <div class="choice"><input name="consent_offers" type="checkbox"><div>新しい無料配布物やサービス案内を受け取る</div></div>
 <input class="hp" name="website" type="text" tabindex="-1">
@@ -289,18 +290,26 @@ def create_lead(data: LeadInput) -> JSONResponse:
     if data.website:
         raise HTTPException(status_code=400, detail="申請を受け付けられませんでした。")
     selected = [
-        c for c, enabled in (
+        c
+        for c, enabled in (
             ("email", data.channel_email),
             ("line", data.channel_line),
             ("x", data.channel_x),
-        ) if enabled
+        )
+        if enabled
     ]
     if not selected:
-        raise HTTPException(status_code=400, detail="受取方法を最低一つ選んでください。")
+        raise HTTPException(
+            status_code=400, detail="受取方法を最低一つ選んでください。"
+        )
     if not data.consent_delivery:
-        raise HTTPException(status_code=400, detail="今回の送付に関する同意が必要です。")
+        raise HTTPException(
+            status_code=400, detail="今回の送付に関する同意が必要です。"
+        )
     if data.channel_email and not valid_email(data.email.strip()):
-        raise HTTPException(status_code=400, detail="メールアドレスを確認してください。")
+        raise HTTPException(
+            status_code=400, detail="メールアドレスを確認してください。"
+        )
     try:
         x_handle = normalize_x_handle(data.x_handle) if data.channel_x else ""
     except ValueError as exc:
@@ -308,7 +317,9 @@ def create_lead(data: LeadInput) -> JSONResponse:
     if data.channel_x and not x_handle:
         raise HTTPException(status_code=400, detail="Xアカウント名を入力してください。")
 
-    preferred = data.preferred_channel if data.preferred_channel in selected else selected[0]
+    preferred = (
+        data.preferred_channel if data.preferred_channel in selected else selected[0]
+    )
     now = now_iso()
     lead_id = make_id("LD")
     token = secrets.token_urlsafe(32)
@@ -323,33 +334,79 @@ def create_lead(data: LeadInput) -> JSONResponse:
             source,current_kit_version,unsubscribe_token,notes
             ) VALUES (?,?,?,'ACTIVE',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                lead_id, now, now, data.display_name.strip(),
+                lead_id,
+                now,
+                now,
+                data.display_name.strip(),
                 data.email.strip().lower() if data.channel_email else "",
-                data.line_name.strip() if data.channel_line else "", x_handle,
-                preferred, int(data.channel_email), int(data.channel_line), int(data.channel_x),
-                1, int(data.consent_updates), int(data.consent_offers), CONSENT_TEXT_VERSION,
-                data.source.strip() or "web", KIT_VERSION, token, data.notes.strip(),
+                data.line_name.strip() if data.channel_line else "",
+                x_handle,
+                preferred,
+                int(data.channel_email),
+                int(data.channel_line),
+                int(data.channel_x),
+                1,
+                int(data.consent_updates),
+                int(data.consent_offers),
+                CONSENT_TEXT_VERSION,
+                data.source.strip() or "web",
+                KIT_VERSION,
+                token,
+                data.notes.strip(),
             ),
         )
         for channel in selected:
-            destination = {"email": data.email.strip().lower(), "line": data.line_name.strip(), "x": x_handle}[channel]
+            destination = {
+                "email": data.email.strip().lower(),
+                "line": data.line_name.strip(),
+                "x": x_handle,
+            }[channel]
             delivery_id = make_id("DLV")
             delivery_status = "PENDING" if channel == "email" else "MANUAL_REQUIRED"
             conn.execute(
                 """INSERT INTO deliveries
                 (delivery_id,lead_id,created_at,updated_at,channel,destination,kit_version,status)
                 VALUES (?,?,?,?,?,?,?,?)""",
-                (delivery_id, lead_id, now, now, channel, destination, KIT_VERSION, delivery_status),
+                (
+                    delivery_id,
+                    lead_id,
+                    now,
+                    now,
+                    channel,
+                    destination,
+                    KIT_VERSION,
+                    delivery_status,
+                ),
             )
             if channel == "email":
-                instructions.append("メール送信キューへ登録しました。送信アダプター接続までは安全に保留されます。")
+                instructions.append(
+                    "メール送信キューへ登録しました。送信アダプター接続までは安全に保留されます。"
+                )
             elif channel == "line":
-                instructions.append(f'LINEから「KIT {lead_id}」と送ってください。')
+                instructions.append(f"LINEから「KIT {lead_id}」と送ってください。")
             else:
-                instructions.append(f'XのDMまたは返信で「KIT {lead_id}」と送ってください。')
-        audit(conn, "PUBLIC_FORM", "LEAD_CREATED", lead_id=lead_id, details={"channels": selected, "preferred": preferred})
+                instructions.append(
+                    f"XのDMまたは返信で「KIT {lead_id}」と送ってください。"
+                )
+        audit(
+            conn,
+            "PUBLIC_FORM",
+            "LEAD_CREATED",
+            lead_id=lead_id,
+            details={"channels": selected, "preferred": preferred},
+        )
 
-    return JSONResponse({"ok": True, "lead_id": lead_id, "kit_version": KIT_VERSION, "instructions": instructions, "line_add_url": LINE_ADD_URL, "x_profile_url": X_PROFILE_URL}, status_code=201)
+    return JSONResponse(
+        {
+            "ok": True,
+            "lead_id": lead_id,
+            "kit_version": KIT_VERSION,
+            "instructions": instructions,
+            "line_add_url": LINE_ADD_URL,
+            "x_profile_url": X_PROFILE_URL,
+        },
+        status_code=201,
+    )
 
 
 @app.get("/lead/admin", response_class=HTMLResponse)
@@ -362,31 +419,42 @@ def admin_page(_: str = Depends(require_admin)) -> str:
             d.created_at DESC LIMIT 300"""
         ).fetchall()
         lead_count = conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
-        pending_count = conn.execute("SELECT COUNT(*) FROM deliveries WHERE status IN ('PENDING','MANUAL_REQUIRED','FAILED')").fetchone()[0]
-    body = []
-    for row in rows:
-        body.append(
+        pending_count = conn.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE status IN ('PENDING','MANUAL_REQUIRED','FAILED')"
+        ).fetchone()[0]
+    body = [
+        (
             f"<tr><td>{html.escape(row['created_at'])}</td><td><code>{html.escape(row['lead_id'])}</code></td>"
             f"<td>{html.escape(row['channel'])}</td><td>{html.escape(row['destination'] or '(未入力)')}</td>"
             f"<td><b>{html.escape(row['status'])}</b></td><td>{html.escape(row['kit_version'])}</td>"
             f"<td><button onclick=\"markIt('{html.escape(row['delivery_id'])}','sent')\">送付済み</button> "
             f"<button onclick=\"markIt('{html.escape(row['delivery_id'])}','failed')\">失敗</button></td></tr>"
         )
+        for row in rows
+    ]
     token = json.dumps(ADMIN_ACTION_TOKEN)
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Limit Lead Hub 管理</title><style>
 body{{font-family:system-ui,sans-serif;margin:0;background:#f5f7fb;color:#172033}}main{{max-width:1200px;margin:auto;padding:20px 14px 60px}}table{{width:100%;border-collapse:collapse;background:#fff}}th,td{{padding:10px;border-bottom:1px solid #e6eaf0;text-align:left}}button,a{{padding:8px 10px;border:0;border-radius:8px;background:#2356b6;color:#fff;text-decoration:none}}.scroll{{overflow-x:auto}}
-</style></head><body><main><h1>Limit Lead Hub 管理</h1><p>リード {lead_count}件／要対応 {pending_count}件</p><p><a href="/lead/export.csv">CSV出力</a></p><div class="scroll"><table><thead><tr><th>受付日時</th><th>受付番号</th><th>方法</th><th>宛先</th><th>状態</th><th>版</th><th>操作</th></tr></thead><tbody>{''.join(body)}</tbody></table></div><p id="message"></p></main><script>
-const t={token};async function markIt(id,a){{const note=prompt('記録メモ（任意）','')||'';const x=await fetch(`/api/admin/deliveries/${{id}}/${{a}}`,{{method:'POST',headers:{{'content-type':'application/json','x-admin-action-token':t}},body:JSON.stringify({{note}})}}),j=await x.json();document.getElementById('message').textContent=x.ok?'更新しました':(j.detail||'失敗');if(x.ok)location.reload();}}
+</style></head><body><main><h1>Limit Lead Hub 管理</h1><p>リード {lead_count}件 / 要対応 {pending_count}件</p><p><a href="/lead/export.csv">CSV出力</a></p><div class="scroll"><table><thead><tr><th>受付日時</th><th>受付番号</th><th>方法</th><th>宛先</th><th>状態</th><th>版</th><th>操作</th></tr></thead><tbody>{"".join(body)}</tbody></table></div><p id="message"></p></main><script>
+const t={token};async function markIt(id,a){{const note=prompt('記録メモ (任意)','')||'';const x=await fetch(`/api/admin/deliveries/${{id}}/${{a}}`,{{method:'POST',headers:{{'content-type':'application/json','x-admin-action-token':t}},body:JSON.stringify({{note}})}}),j=await x.json();document.getElementById('message').textContent=x.ok?'更新しました':(j.detail||'失敗');if(x.ok)location.reload();}}
 </script></body></html>"""
 
 
 @app.post("/api/admin/deliveries/{delivery_id}/{action}")
-def update_delivery(delivery_id: str, action: str, data: AdminAction, request: Request, admin: str = Depends(require_admin)) -> dict[str, Any]:
+def update_delivery(
+    delivery_id: str,
+    action: str,
+    data: AdminAction,
+    request: Request,
+    admin: str = Depends(require_admin),
+) -> dict[str, Any]:
     require_action_token(request)
     if action not in {"sent", "failed"}:
         raise HTTPException(status_code=400, detail="Unknown action.")
     with db() as conn:
-        row = conn.execute("SELECT * FROM deliveries WHERE delivery_id=?", (delivery_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM deliveries WHERE delivery_id=?", (delivery_id,)
+        ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Delivery not found.")
         now = now_iso()
@@ -394,42 +462,99 @@ def update_delivery(delivery_id: str, action: str, data: AdminAction, request: R
         sent_at = now if action == "sent" else None
         conn.execute(
             """UPDATE deliveries SET status=?,updated_at=?,attempts=attempts+1,last_attempt_at=?,sent_at=?,operator_note=?,error_code=?,error_message=? WHERE delivery_id=?""",
-            (new_status, now, now, sent_at, data.note.strip(), "" if action == "sent" else "MANUAL_FAILURE", "" if action == "sent" else data.note.strip(), delivery_id),
+            (
+                new_status,
+                now,
+                now,
+                sent_at,
+                data.note.strip(),
+                "" if action == "sent" else "MANUAL_FAILURE",
+                "" if action == "sent" else data.note.strip(),
+                delivery_id,
+            ),
         )
         if action == "sent":
-            conn.execute("UPDATE leads SET updated_at=?,last_delivery_at=? WHERE lead_id=?", (now, now, row["lead_id"]))
-        audit(conn, admin, f"DELIVERY_MARKED_{new_status}", row["lead_id"], delivery_id, {"channel": row["channel"], "note": data.note.strip()})
+            conn.execute(
+                "UPDATE leads SET updated_at=?,last_delivery_at=? WHERE lead_id=?",
+                (now, now, row["lead_id"]),
+            )
+        audit(
+            conn,
+            admin,
+            f"DELIVERY_MARKED_{new_status}",
+            row["lead_id"],
+            delivery_id,
+            {"channel": row["channel"], "note": data.note.strip()},
+        )
     return {"ok": True, "delivery_id": delivery_id, "status": new_status}
 
 
 @app.get("/lead/export.csv")
 def export_csv(_: str = Depends(require_admin)) -> StreamingResponse:
     output = io.StringIO()
-    headers = ["lead_id","created_at","status","display_name","email","line_name","x_handle","preferred_channel","consent_delivery","consent_updates","consent_offers","current_kit_version","last_delivery_at"]
-    writer = csv.writer(output); writer.writerow(headers)
+    headers = [
+        "lead_id",
+        "created_at",
+        "status",
+        "display_name",
+        "email",
+        "line_name",
+        "x_handle",
+        "preferred_channel",
+        "consent_delivery",
+        "consent_updates",
+        "consent_offers",
+        "current_kit_version",
+        "last_delivery_at",
+    ]
+    writer = csv.writer(output)
+    writer.writerow(headers)
     with db() as conn:
-        for row in conn.execute(f"SELECT {','.join(headers)} FROM leads ORDER BY created_at DESC"):
+        for row in conn.execute(
+            f"SELECT {','.join(headers)} FROM leads ORDER BY created_at DESC"
+        ):
             writer.writerow([row[h] for h in headers])
-    return StreamingResponse(iter([output.getvalue().encode("utf-8-sig")]), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="limit-leads.csv"'})
+    return StreamingResponse(
+        iter([output.getvalue().encode("utf-8-sig")]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="limit-leads.csv"'},
+    )
 
 
 @app.get("/lead/unsubscribe", response_class=HTMLResponse)
 def unsubscribe_page(token: str = "") -> str:
     with db() as conn:
-        exists = bool(token and conn.execute("SELECT 1 FROM leads WHERE unsubscribe_token=?", (token,)).fetchone())
-    button = '<button id="confirm">配信を停止する</button>' if exists else ''
-    msg = "下のボタンを押すと更新情報と案内を停止します。" if exists else "停止対象が見つかりません。"
+        exists = bool(
+            token
+            and conn.execute(
+                "SELECT 1 FROM leads WHERE unsubscribe_token=?", (token,)
+            ).fetchone()
+        )
+    button = '<button id="confirm">配信を停止する</button>' if exists else ""
+    msg = (
+        "下のボタンを押すと更新情報と案内を停止します。"
+        if exists
+        else "停止対象が見つかりません。"
+    )
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配信停止</title></head><body><main><h1>配信停止</h1><p>{html.escape(msg)}</p>{button}<p id="r"></p></main><script>const t={json.dumps(token)},b=document.getElementById('confirm');if(b)b.onclick=async()=>{{const x=await fetch('/api/unsubscribe',{{method:'POST',headers:{{'content-type':'application/json'}},body:JSON.stringify({{token:t}})}}),j=await x.json();document.getElementById('r').textContent=x.ok?j.message:(j.detail||'処理できませんでした');}};</script></body></html>"""
 
 
 @app.post("/api/unsubscribe")
 def unsubscribe(data: UnsubscribeInput) -> dict[str, Any]:
     with db() as conn:
-        lead = conn.execute("SELECT * FROM leads WHERE unsubscribe_token=?", (data.token,)).fetchone()
+        lead = conn.execute(
+            "SELECT * FROM leads WHERE unsubscribe_token=?", (data.token,)
+        ).fetchone()
         if lead is None:
             raise HTTPException(status_code=404, detail="停止対象が見つかりません。")
         now = now_iso()
-        conn.execute("UPDATE leads SET status='UNSUBSCRIBED',updated_at=?,consent_updates=0,consent_offers=0 WHERE lead_id=?", (now, lead["lead_id"]))
-        conn.execute("UPDATE deliveries SET status='CANCELLED',updated_at=?,error_code='UNSUBSCRIBED',error_message='Cancelled after unsubscribe.' WHERE lead_id=? AND channel='email' AND status='PENDING'", (now, lead["lead_id"]))
+        conn.execute(
+            "UPDATE leads SET status='UNSUBSCRIBED',updated_at=?,consent_updates=0,consent_offers=0 WHERE lead_id=?",
+            (now, lead["lead_id"]),
+        )
+        conn.execute(
+            "UPDATE deliveries SET status='CANCELLED',updated_at=?,error_code='UNSUBSCRIBED',error_message='Cancelled after unsubscribe.' WHERE lead_id=? AND channel='email' AND status='PENDING'",
+            (now, lead["lead_id"]),
+        )
         audit(conn, "PUBLIC_UNSUBSCRIBE", "ALL_UNSUBSCRIBED", lead["lead_id"])
     return {"ok": True, "message": "更新情報と案内の配信停止を受け付けました。"}
