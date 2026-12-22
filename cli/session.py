@@ -104,6 +104,8 @@ class CLISession:
             Event dictionaries from the CLI
         """
         async with self._cli_lock:
+            if session_id and session_id.startswith("-"):
+                raise ValueError("Invalid session ID")
             self._is_busy = True
             env = os.environ.copy()
 
@@ -119,35 +121,16 @@ class CLISession:
             env["TERM"] = "dumb"
             env["PYTHONIOENCODING"] = "utf-8"
 
-            # Build command
+            # Unattended sessions must deny requests that require approval.
+            cmd = [self.claude_bin, "--permission-mode", "dontAsk"]
             if session_id and not session_id.startswith("pending_"):
-                cmd = [
-                    self.claude_bin,
-                    "--resume",
-                    session_id,
-                ]
+                cmd.extend(["--resume", session_id])
                 if fork_session:
                     cmd.append("--fork-session")
-                cmd += [
-                    "-p",
-                    prompt,
-                    "--output-format",
-                    "stream-json",
-                    "--dangerously-skip-permissions",
-                    "--verbose",
-                ]
                 logger.info(f"Resuming Claude session {session_id}")
             else:
-                cmd = [
-                    self.claude_bin,
-                    "-p",
-                    prompt,
-                    "--output-format",
-                    "stream-json",
-                    "--dangerously-skip-permissions",
-                    "--verbose",
-                ]
                 logger.info("Starting new Claude session")
+            cmd.extend(["-p", "--output-format", "stream-json", "--verbose"])
 
             if self.allowed_dirs:
                 for d in self.allowed_dirs:
@@ -157,6 +140,8 @@ class CLISession:
                 settings_json = json.dumps({"plansDirectory": self.plans_directory})
                 cmd.extend(["--settings", settings_json])
 
+            # Keep prompt text separate from CLI options.
+            cmd.extend(["--", prompt])
             try:
                 self.process = await asyncio.create_subprocess_exec(
                     *cmd,
