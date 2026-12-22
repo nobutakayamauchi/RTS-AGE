@@ -293,6 +293,38 @@ class TestCLISession:
             assert "--fork-session" in args
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("session_id", "fork"),
+        [(None, False), ("pending_1", False), ("sess_1", False), ("sess_1", True)],
+    )
+    async def test_unattended_permissions(self, session_id, fork):
+        from cli.session import CLISession
+
+        session = CLISession("/tmp", "http://localhost:8082/v1")
+        with patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as spawn:
+            spawn.return_value = None
+            async for _ in session.start_task("--example", session_id, fork):
+                pass
+        spawn.assert_awaited_once()
+        args = spawn.call_args.args
+        assert args[1:3] == ("--permission-mode", "dontAsk")
+        assert args.count("--permission-mode") == 1
+        assert "--dangerously-skip-permissions" not in args
+        assert args[-2:] == ("--", "--example")
+
+    @pytest.mark.asyncio
+    async def test_invalid_resume_id_never_starts_cli(self):
+        from cli.session import CLISession
+
+        session = CLISession("/tmp", "http://localhost:8082/v1")
+        with patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as spawn:
+            with pytest.raises(ValueError, match="Invalid session ID"):
+                async for _ in session.start_task("hello", "--example"):
+                    pass
+            spawn.assert_not_awaited()
+        assert not session.is_busy
+
+    @pytest.mark.asyncio
     async def test_start_task_process_failure_with_stderr(self):
         """Test process exit with error code and stderr output."""
         from cli.session import CLISession
