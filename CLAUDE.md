@@ -65,6 +65,14 @@ Use strict minimal-patch mode. Before editing, identify intended files, assumpti
 - Run the relevant checks; when the full suite applies, use: `uv run ruff format`, `uv run ruff check`, `uv run ty check`, `uv run pytest`.
 - Failing required checks block completion claims.
 
+## When a provider or account stops working
+Keep a local checkpoint before remote work. Retain the job, attempt, input revision, scope, remaining limits, last verified artifact and the next offline check. Keep tokens, account details and raw messages out of it.
+
+- Pause affected launches, including indirect model, identity and storage dependencies. A different gateway can still reach the same restricted service. Never work around a suspension with another account or proxy.
+- Access loss does not prove that a request stopped. If a write may have reached its destination, preserve the reservation, check the original record and wait. Do not retry or send it elsewhere.
+- Continue independent, authorized local checks on a verified copy. For a confirmed unsent request or a stopped operation with no effects, prepare a new bounded proposal with the same job ID and a fresh attempt. Reconcile partial effects first. The proposal carries no credentials or prior authority.
+- For a dry run, remove the original service and a candidate sharing its sign-in. Verify that local inspection remains possible, both remote paths stay paused, and a missing receipt never becomes a fresh request. Require current evidence before restoring access.
+
 ## Stop conditions
 Stop and report instead of guessing when:
 - status/AI context/task instructions conflict;
